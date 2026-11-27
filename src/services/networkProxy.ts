@@ -47,3 +47,18 @@ export async function applyNetworkConfig(config: NetworkConfig): Promise<void> {
 
   await native.apply({ mode, dohUrl, proxyUrl: config.proxyUrl.trim() });
 }
+
+/**
+ * The active http:// proxy (Secure DNS's local proxy or an http user proxy),
+ * for native clients that bypass the JVM's ProxySelector, like FFmpeg.
+ * Null when routing is off or the proxy isn't plain HTTP.
+ */
+export async function getHttpProxyUrl(): Promise<string | null> {
+  const native = NativeModules.NetworkProxy;
+  if (Platform.OS !== "android" || !native?.getHttpProxyUrl) return null;
+  try {
+    return (await native.getHttpProxyUrl()) ?? null;
+  } catch {
+    return null;
+  }
+}

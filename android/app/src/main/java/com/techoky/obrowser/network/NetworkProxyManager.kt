@@ -25,6 +25,13 @@ object NetworkProxyManager {
   @Volatile private var javaProxy: Proxy? = null
   private var server: LocalProxyServer? = null
 
+  /**
+   * http:// proxy URL for clients outside the JVM, i.e. FFmpeg's -http_proxy,
+   * which only speaks HTTP proxies. Null when off or for SOCKS/https proxies.
+   */
+  @Volatile var httpProxyUrl: String? = null
+    private set
+
   /** Call once in Application.onCreate, before any OkHttpClient is built. */
   fun install() {
     val current = ProxySelector.getDefault()
@@ -44,6 +51,7 @@ object NetworkProxyManager {
     server?.stop()
     server = null
     javaProxy = null
+    httpProxyUrl = null
 
     val rule: String
     try {
@@ -75,6 +83,8 @@ object NetworkProxyManager {
       onDone(e.message ?: e.toString())
       return
     }
+
+    httpProxyUrl = rule.takeIf { it.startsWith("http://") }
 
     val config = ProxyConfig.Builder().addProxyRule(rule).build()
     // ProxyController talks to WebView internals; keep it on the UI thread.

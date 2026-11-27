@@ -3,6 +3,7 @@ import { FFmpegKit, FFprobeKit, ReturnCode } from '@wokcito/ffmpeg-kit-react-nat
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library';
 import { DownloadTask, HlsMasterInfo, HlsVariant } from '../types';
+import { getHttpProxyUrl } from './networkProxy';
 
 const MEDIA_EXTS = new Set(['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', '3gp', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac']);
 
@@ -1428,6 +1429,14 @@ class DownloadManager {
     }
     const headersValue = headerLines.join('\r\n') + '\r\n';
 
+    // FFmpeg opens its own sockets, so it bypasses the Secure DNS / user proxy
+    // that WebViews and OkHttp go through; without this, DNS-blocked CDNs time
+    // out here while the same video plays fine in the page. https inputs
+    // tunnel through the proxy via the httpproxy protocol.
+    const httpProxy = await getHttpProxyUrl();
+    const proxyArgs = httpProxy ? ['-http_proxy', httpProxy] : [];
+    const protocolWhitelist = 'file,http,https,tcp,tls,crypto,httpproxy';
+
     let args: string[];
     if (hslInfo && hslInfo.variants.length > 0) {
       const best = selectedVariant ?? hslInfo.variants.reduce((a, b) => b.bandwidth > a.bandwidth ? b : a);
@@ -1441,10 +1450,12 @@ class DownloadManager {
         const audioUrl = this.resolveHlsUri(url, audioTrack.uri);
         args = [
           '-headers', headersValue,
-          '-protocol_whitelist', 'file,http,https,tcp,tls,crypto',
+          '-protocol_whitelist', protocolWhitelist,
+          ...proxyArgs,
           ...seekArgs,
           '-i', videoUrl,
           '-headers', headersValue,
+          ...proxyArgs,
           ...seekArgs,
           '-i', audioUrl,
           '-map', '0:v',
@@ -1454,7 +1465,8 @@ class DownloadManager {
       } else {
         args = [
           '-headers', headersValue,
-          '-protocol_whitelist', 'file,http,https,tcp,tls,crypto',
+          '-protocol_whitelist', protocolWhitelist,
+          ...proxyArgs,
           ...seekArgs,
           '-i', videoUrl,
           ...outputArgs,
@@ -1463,7 +1475,8 @@ class DownloadManager {
     } else {
       args = [
         '-headers', headersValue,
-        '-protocol_whitelist', 'file,http,https,tcp,tls,crypto',
+        '-protocol_whitelist', protocolWhitelist,
+        ...proxyArgs,
         ...seekArgs,
         '-i', url,
         ...outputArgs,

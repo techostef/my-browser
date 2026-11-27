@@ -117,7 +117,16 @@ export default function VideoDetectedBanner({
     } else if (masterCount === 1) {
       setFilteredVideos(videos.filter((v) => v.hlsInfo?.isMaster === true));
     } else {
-      setFilteredVideos(videos.filter((v) => isPlayingVideo(v, playingUrl)));
+      const playing = videos.filter(
+        (v) => isPlayingVideo(v, playingUrl) || (!!playingUrl && v.url === playingUrl),
+      );
+      if (playing.length > 0 || hslCount > 0) {
+        setFilteredVideos(playing);
+      } else {
+        // Plain progressive files (e.g. <video><source src=".mp4">) have no
+        // playlist to match against, so list every downloadable one.
+        setFilteredVideos(videos.filter((v) => v.type === "mp4" || v.type === "webm"));
+      }
     }
   }, [videos, playingUrl]);
 

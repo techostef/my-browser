@@ -21,4 +21,9 @@ class NetworkProxyModule(context: ReactApplicationContext) : ReactContextBaseJav
       }
     }.start()
   }
+
+  @ReactMethod
+  fun getHttpProxyUrl(promise: Promise) {
+    promise.resolve(NetworkProxyManager.httpProxyUrl)
+  }
 }
