@@ -145,6 +145,7 @@ const TOGGLE_FULLSCREEN_JS = `(function(){
       } catch(_) {}
     }, 250);
     rnLog('[FULLSCREEN] top-frame video fullscreened');
+    try { window.ReactNativeWebView.postMessage(JSON.stringify({type:'VIDEO_PLAYING', payload:{src: v.currentSrc || v.src || '', poster: v.poster || ''}})); } catch(_){}
     notifyChanged(true);
   }
   // Ask every iframe (with an id so nested-iframe replies can be mapped back
@@ -283,6 +284,9 @@ function BrowserScreen() {
   const [playingVideoUrlMap, setPlayingVideoUrlMap] = useState<
     Record<string, string>
   >({});
+  const [playingPosterMap, setPlayingPosterMap] = useState<
+    Record<string, string>
+  >({});
   const [segmentBlobMap, setSegmentBlobMap] = useState<
     Record<string, Record<string, string>>
   >({});
@@ -390,6 +394,7 @@ function BrowserScreen() {
   const activeDetectedVideos = detectedVideosMap[activeTabId] || [];
   const activeBannerDismissed = bannerDismissedMap[activeTabId] || false;
   const activePlayingVideoUrl = playingVideoUrlMap[activeTabId] || "";
+  const activePlayingPoster = playingPosterMap[activeTabId] || "";
   const activeSegmentBlob = segmentBlobMap[activeTabId] || {};
   // Videos detected on an earlier page stay in the tab's list, so hide the
   // banner outright while the tab is on a search engine.
@@ -448,7 +453,7 @@ function BrowserScreen() {
   // acts on its __rn-iframe-playing video (or forwards further to nested
   // iframes).
   const injectLiveTogglePlay = useCallback(() => {
-    const sendTheData = `window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'VIDEO_PLAYING', payload: { src: v.src || v.currentSrc || '' } }));`;
+    const sendTheData = `window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'VIDEO_PLAYING', payload: { src: v.src || v.currentSrc || '', poster: v.poster || '' } }));`;
     webViewRefs.current[activeTabId]?.injectJavaScript(
       `(function(){var v=document.querySelector('.__rn-playing');if(v){${sendTheData};v.paused?v.play().catch(function(){}):v.pause();return;}var f=document.querySelector('iframe[data-rn-fullscreen="1"]');if(f){try{f.contentWindow.postMessage({type:'__RN_FS_TOGGLE_PLAY'},'*');}catch(_){}}})();true;`,
     );
@@ -811,6 +816,8 @@ function BrowserScreen() {
             const matchUrl = m3u8Url || src;
             if (matchUrl) {
               setPlayingVideoUrlMap((prev) => ({ ...prev, [tabId]: matchUrl }));
+              const poster: string = message.payload?.poster || "";
+              setPlayingPosterMap((prev) => ({ ...prev, [tabId]: poster }));
             }
             break;
           }
@@ -1030,6 +1037,12 @@ function BrowserScreen() {
       return next;
     });
     setPlayingVideoUrlMap((prev) => {
+      if (prev[tabId] === undefined) return prev;
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    setPlayingPosterMap((prev) => {
       if (prev[tabId] === undefined) return prev;
       const next = { ...prev };
       delete next[tabId];
@@ -1528,6 +1541,7 @@ function BrowserScreen() {
           }
           videos={activeDetectedVideos}
           playingUrl={activePlayingVideoUrl}
+          playingPoster={activePlayingPoster}
           segmentBlob={activeSegmentBlob}
           position={settings.videoBannerPosition}
           onPreview={handlePreviewVideo}
@@ -1549,6 +1563,7 @@ function BrowserScreen() {
             isLandscape={isVideoLandscape}
             onToggleOrientation={() => setIsVideoLandscape((l) => !l)}
             playingUrl={activePlayingVideoUrl}
+            playingPoster={activePlayingPoster}
             segmentBlob={activeSegmentBlob}
             videos={activeDetectedVideos}
             onDownloadVariant={handleDownloadWithVariant}

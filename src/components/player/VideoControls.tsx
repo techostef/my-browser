@@ -18,6 +18,7 @@ import {
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { useTranslation } from "../../i18n";
 import type { DetectedVideo, HlsVariant } from "../../types";
+import { findVideoByPoster } from "../../utils/resolvePlayingVideo";
 import { isPlayingVideo, isPlayingVideoM4S } from "../VideoDetectedBanner";
 import { SEEK_SECS, type VideoController } from "./types";
 
@@ -46,6 +47,7 @@ interface Props {
 
   /** HLS quality picker / download (browser side) */
   playingUrl?: string;
+  playingPoster?: string;
   segmentBlob?: Record<string, string>;
   videos?: DetectedVideo[];
   onDownloadVariant?: (video: DetectedVideo, variant?: HlsVariant) => void;
@@ -75,6 +77,7 @@ export default function VideoControls({
   topAction,
   onDownload,
   playingUrl,
+  playingPoster,
   segmentBlob,
   videos,
   onDownloadVariant,
@@ -166,6 +169,11 @@ export default function VideoControls({
   // isn't offered every variant the page happens to reference.
   useEffect(() => {
     if (!videos) return;
+    const byPoster = findVideoByPoster(videos, playingPoster);
+    if (byPoster) {
+      setFilteredVideos([byPoster]);
+      return;
+    }
     if (!playingUrl) return;
     let playingUrlM4S = "";
     if (playingUrl.includes("blob") && segmentBlob) {
@@ -187,7 +195,7 @@ export default function VideoControls({
     } else {
       setFilteredVideos(videos.filter((v) => isPlayingVideo(v, playingUrl)));
     }
-  }, [videos, playingUrl]);
+  }, [videos, playingUrl, playingPoster]);
 
   const flashSeekIndicator = (opacityAnim: Animated.Value, scaleAnim: Animated.Value) => {
     opacityAnim.stopAnimation();

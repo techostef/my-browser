@@ -204,6 +204,14 @@ export const VIDEO_DETECTOR_JS = `
           v.classList.add('__rn-iframe-playing');
           hideAroundNode(v);
           startStateInterval();
+          try {
+            if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+              window.ReactNativeWebView.postMessage(JSON.stringify({
+                type: 'VIDEO_PLAYING',
+                payload: { src: v.currentSrc || v.src || '', poster: v.poster || '' }
+              }));
+            }
+          } catch(_) {}
           // Reply to our parent — intermediate frames also need to know
           // (so they can hide their own UI around the iframe that led
           // here). The message bubbles up the chain to the top frame.
@@ -609,15 +617,22 @@ export const VIDEO_DETECTOR_JS = `
         }));
       } catch(e) {}
     });
+    // A background video must not overwrite the one currently fullscreened.
+    function otherFullscreenActive() {
+      var fs = document.querySelectorAll('.__rn-playing, .__rn-iframe-playing');
+      for (var i = 0; i < fs.length; i++) { if (fs[i] !== vEl) return true; }
+      return false;
+    }
     vEl.addEventListener('play', function() {
       var src = vEl.currentSrc || vEl.src || '';
       log('[VIDEO_PLAYING] src=' + src.substring(0, 120) + ' lastM3u8Url=' + lastM3u8Url.substring(0, 120));
-      postToRN({ type: 'VIDEO_PLAYING', payload: { src: src } });
+      if (otherFullscreenActive()) return;
+      postToRN({ type: 'VIDEO_PLAYING', payload: { src: src, poster: vEl.poster || '' } });
     });
     // If already playing when listener was attached (first-load race), report immediately
-    if (!vEl.paused && (vEl.currentSrc || vEl.src)) {
+    if (!vEl.paused && (vEl.currentSrc || vEl.src) && !otherFullscreenActive()) {
       var src = vEl.currentSrc || vEl.src || '';
-      postToRN({ type: 'VIDEO_PLAYING', payload: { src: src } });
+      postToRN({ type: 'VIDEO_PLAYING', payload: { src: src, poster: vEl.poster || '' } });
     }
   }
 

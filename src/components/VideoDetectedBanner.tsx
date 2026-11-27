@@ -13,6 +13,7 @@ import {
 import { useTranslation } from "../i18n";
 import type { VideoBannerPosition } from "../store/settingsStore";
 import { DetectedVideo, HlsVariant } from "../types";
+import { findVideoByPoster } from "../utils/resolvePlayingVideo";
 
 const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -20,6 +21,7 @@ interface Props {
   videos: DetectedVideo[];
   visible?: boolean;
   playingUrl?: string;
+  playingPoster?: string;
   segmentBlob?: Record<string, string>;
   position?: VideoBannerPosition;
   onPreview: (video: DetectedVideo) => void;
@@ -82,6 +84,7 @@ export default function VideoDetectedBanner({
   videos,
   visible = true,
   playingUrl = "",
+  playingPoster,
   segmentBlob = {},
   position = "top",
   onPreview,
@@ -97,6 +100,11 @@ export default function VideoDetectedBanner({
   );
 
   useEffect(() => {
+    const byPoster = findVideoByPoster(videos, playingPoster);
+    if (byPoster) {
+      setFilteredVideos([byPoster]);
+      return;
+    }
     let playingUrlM4S = "";
     if (playingUrl.includes("blob") && segmentBlob) {
       playingUrlM4S = segmentBlob[playingUrl];
@@ -128,7 +136,7 @@ export default function VideoDetectedBanner({
         setFilteredVideos(videos.filter((v) => v.type === "mp4" || v.type === "webm"));
       }
     }
-  }, [videos, playingUrl]);
+  }, [videos, playingUrl, playingPoster]);
 
   const handlePreviewFromDetail = (video: DetectedVideo) => {
     setIsDetailVisible(false);
