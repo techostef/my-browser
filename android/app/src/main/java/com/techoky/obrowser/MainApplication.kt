@@ -16,6 +16,7 @@ import com.facebook.react.soloader.OpenSourceMergedSoMapping
 import expo.modules.ApplicationLifecycleDispatcher
 import expo.modules.ReactNativeHostWrapper
 
+import com.techoky.obrowser.config.AppConfigPackage
 import com.techoky.obrowser.network.NetworkProxyManager
 import com.techoky.obrowser.network.NetworkProxyPackage
 
@@ -27,6 +28,7 @@ class MainApplication : Application(), ReactApplication {
           override fun getPackages(): List<ReactPackage> {
             return PackageList(this).packages.apply {
               add(NetworkProxyPackage())
+              add(AppConfigPackage())
             }
           }
 

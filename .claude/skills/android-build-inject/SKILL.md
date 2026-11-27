@@ -77,6 +77,11 @@ of private files only works while the installed app is DEBUGGABLE).
 (2 GB was too small; machine has 31 GB). After changing jvmargs run `.\gradlew.bat --stop`.
 First build after a daemon restart can take ~12 min; incremental builds ~1–2 min — run long builds in the background.
 
+## Ads in test builds
+
+- Debug-signed builds (`debug`, and `release` with `-PuseDebugSigning=true`) have `BuildConfig.ADS_DISABLED = true`: no banners, no rewarded ads; gated features (3rd download, Edit, Export, open project) run immediately.
+- Play builds (`apk:*` / `aab:*` without the flag) keep ads. Flag path: `android/app/build.gradle` -> `AppConfig` native module -> `src/config/ads.ts` (`ADS_ENABLED`).
+
 ## Gotchas
 
 - Calling `npm run build:*` from the Claude Code shell can fail with `'gradlew.bat' is not recognized`

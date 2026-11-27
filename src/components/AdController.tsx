@@ -6,6 +6,7 @@ import {
   RewardedInterstitialAd,
 } from "react-native-google-mobile-ads";
 import { REWARDED_INTERSTITIAL_AD_UNIT_ID } from "../config/admob";
+import { ADS_ENABLED } from "../config/ads";
 import { useAdActions, useAdState } from "../store/adStore";
 
 export function AdController() {
@@ -26,7 +27,7 @@ export function AdController() {
   const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadAndShow = useCallback(() => {
-    if (isLoadingRef.current) return;
+    if (!ADS_ENABLED || isLoadingRef.current) return;
     isLoadingRef.current = true;
     rewardEarnedRef.current = false;
 

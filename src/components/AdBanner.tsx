@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
+import { ADS_ENABLED } from "../config/ads";
 import { BANNER_AD_UNIT_ID } from "../config/admob";
 
 const MAX_RETRIES = 2;
@@ -7,7 +8,7 @@ const MAX_RETRIES = 2;
 export function AdBanner() {
   const [retries, setRetries] = useState(0);
 
-  if (retries > MAX_RETRIES) return null;
+  if (!ADS_ENABLED || retries > MAX_RETRIES) return null;
 
   return (
     <BannerAd

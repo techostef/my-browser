@@ -19,6 +19,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { AdBanner } from "../components/AdBanner";
 import { withErrorBoundary } from "../components/ErrorBoundary";
 import { REWARDED_INTERSTITIAL_AD_UNIT_ID } from "../config/admob";
+import { ADS_ENABLED } from "../config/ads";
 import { useTranslation } from "../i18n";
 import { loadSession } from "../lib/videoEditor/editSession";
 import { useProjects, type Project } from "../store/projectStore";
@@ -209,6 +210,13 @@ function ProjectsScreen() {
 
   const handleOpen = useCallback(
     (project: Project) => {
+      if (!ADS_ENABLED) {
+        (navigation as any).navigate("Trim", {
+          videoUri: project.videoUri,
+          duration: project.duration,
+        });
+        return;
+      }
       const ad = RewardedInterstitialAd.createForAdRequest(
         REWARDED_INTERSTITIAL_AD_UNIT_ID,
       );

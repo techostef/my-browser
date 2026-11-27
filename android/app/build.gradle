@@ -159,8 +159,12 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
+            // Debug-signed builds are for the user's own phone: ads off (see src/config/ads.ts).
+            buildConfigField "boolean", "ADS_DISABLED", "true"
         }
         release {
+            // Ads off only when signing with the debug key; Play builds keep ads.
+            buildConfigField "boolean", "ADS_DISABLED", String.valueOf(findProperty('useDebugSigning')?.toBoolean() ?: false)
             // Local device testing only: pass -PuseDebugSigning=true to sign with
             // the debug key so a build can update an already-installed debug APK
             // in place. Play builds must never set it — default stays release.

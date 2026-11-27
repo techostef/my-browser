@@ -8,6 +8,7 @@ import React, {
   useRef,
 } from "react";
 import mobileAds from "react-native-google-mobile-ads";
+import { ADS_ENABLED } from "../config/ads";
 
 const AD_TRIGGER_FREQUENCY = 3;
 
@@ -69,6 +70,7 @@ export function AdProvider({ children }: { children: React.ReactNode }) {
   const pendingDownloadRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    if (!ADS_ENABLED) return;
     mobileAds()
       .setRequestConfiguration({ testDeviceIdentifiers: ["EMULATOR"] })
       .then(() => mobileAds().initialize())
@@ -96,6 +98,10 @@ export function AdProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const requestDownload = useCallback((startFn: () => void) => {
+    if (!ADS_ENABLED) {
+      startFn();
+      return;
+    }
     countRef.current += 1;
     const triggersAd = countRef.current % AD_TRIGGER_FREQUENCY === 0;
     dispatch({ type: "INCREMENT_DOWNLOAD" });

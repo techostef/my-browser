@@ -6,6 +6,7 @@ import {
   RewardedInterstitialAd,
 } from "react-native-google-mobile-ads";
 import { REWARDED_INTERSTITIAL_AD_UNIT_ID } from "../../config/admob";
+import { ADS_ENABLED } from "../../config/ads";
 import { useTranslation } from "../../i18n";
 
 type Props = {
@@ -23,6 +24,10 @@ export default function EditVideoButton({ onEdit }: Props) {
   const { t } = useTranslation();
 
   const handlePress = useCallback(() => {
+    if (!ADS_ENABLED) {
+      onEdit();
+      return;
+    }
     const ad = RewardedInterstitialAd.createForAdRequest(REWARDED_INTERSTITIAL_AD_UNIT_ID);
     const unsubs: Array<() => void> = [];
     let rewardEarned = false;

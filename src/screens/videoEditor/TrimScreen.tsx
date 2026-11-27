@@ -38,6 +38,7 @@ import type { TimelineSegment } from "../../components/videoEditor/VideoTimeline
 import VideoTimeline from "../../components/videoEditor/VideoTimeline";
 import { ENABLE_AI_CAPTIONS } from "../../config";
 import { REWARDED_INTERSTITIAL_AD_UNIT_ID } from "../../config/admob";
+import { ADS_ENABLED } from "../../config/ads";
 import { useTranslation } from "../../i18n";
 import { getOpenAIKey } from "../../lib/openaiKey";
 import {
@@ -858,6 +859,10 @@ function TrimScreen({ navigation, route }: Props) {
   };
 
   const handleExportWithAd = useCallback(() => {
+    if (!ADS_ENABLED) {
+      handleExport();
+      return;
+    }
     const ad = RewardedInterstitialAd.createForAdRequest(
       REWARDED_INTERSTITIAL_AD_UNIT_ID,
     );
