@@ -106,6 +106,18 @@ const GET_VIDEO_TIME_JS = `(function(){try{var vids=document.querySelectorAll('v
 // video anywhere (top frame, then iframes via postMessage) over a paused one;
 // when an iframe replies that it owns the video, that iframe element is made
 // to cover the WebView viewport. Posts VIDEO_FULLSCREEN_FAILED if no video.
+// Run after a page finishes loading: a reload or navigation replaces the
+// document the fullscreen lived in, so if nothing is fullscreened any more
+// the RN controls overlay must go too. SPA pushState keeps the document (and
+// the fullscreened element), so it is left alone.
+const FULLSCREEN_GONE_CHECK_JS = `(function(){
+  try {
+    if (!document.querySelector('.__rn-playing, iframe[data-rn-fullscreen="1"]')) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({type:'VIDEO_FULLSCREEN_CHANGED', payload:{active:false}}));
+    }
+  } catch(_){}
+})(); true;`;
+
 const TOGGLE_FULLSCREEN_JS = `(function(){
   function rnLog(msg) {
     try { window.ReactNativeWebView.postMessage(JSON.stringify({type:'DETECTOR_LOG', payload: msg})); } catch(_){}
@@ -117,23 +129,43 @@ const TOGGLE_FULLSCREEN_JS = `(function(){
     rnLog('[FULLSCREEN] no video found');
     try { window.ReactNativeWebView.postMessage(JSON.stringify({type:'VIDEO_FULLSCREEN_FAILED'})); } catch(_){}
   }
+  // The video is styled where it is, never moved: React/Vue pages (x.com)
+  // re-render when the WebView rotates, and a page-owned node moved to
+  // <body> makes that re-render throw or tear the player down, leaving a
+  // black, frozen page. Everything around it is hidden instead.
   function fsTopVideo(v) {
     if (!v.dataset.rnOrigStyle) v.dataset.rnOrigStyle = v.getAttribute('style') || '';
-    window.__rnPlayingParent = v.parentNode;
-    window.__rnPlayingNextSibling = v.nextSibling;
-    var backdrop = document.createElement('div');
-    backdrop.id = '__rn-playing-backdrop';
-    backdrop.style.cssText = 'position:fixed!important;top:0!important;left:0!important;width:100%!important;height:100%!important;z-index:9998!important;background:black!important;';
     v.dataset.rnOrigHadControls = v.hasAttribute('controls') ? '1' : '0';
-    document.body.appendChild(backdrop);
-    document.body.appendChild(v);
+    window.__rnFsScrollY = window.scrollY || 0;
+    if (window.__rnHideAroundNode) window.__rnHideAroundNode(v);
     v.removeAttribute('controls');
-    v.style.cssText = 'position:fixed!important;top:0!important;left:0!important;width:100%!important;height:100%!important;z-index:9999!important;transform:none!important;';
+    var fsCss = 'position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;z-index:2147483647!important;transform:none!important;background:black!important;object-fit:contain!important;';
+    v.style.cssText = fsCss;
     v.classList.add('__rn-playing');
+    window.__rnFsVideo = v;
+    // After the video is fixed: this pass checks what sits mid-screen.
+    if (window.__rnClearAncestorContainment) window.__rnClearAncestorContainment(v);
     if (window.__rnVideoStateInterval) clearInterval(window.__rnVideoStateInterval);
     window.__rnVideoStateInterval = setInterval(function() {
-      var el = document.querySelector('.__rn-playing');
-      if (!el) { clearInterval(window.__rnVideoStateInterval); return; }
+      // The page removed the player (e.g. re-rendered it after a resize):
+      // undo the hiding and tell RN, so its controls overlay goes away
+      // instead of covering a dead page.
+      if (!v.isConnected) {
+        clearInterval(window.__rnVideoStateInterval);
+        window.__rnVideoStateInterval = null;
+        rnLog('[FULLSCREEN] fullscreened video left the page; exiting');
+        if (window.__rnRestoreFsHidden) window.__rnRestoreFsHidden();
+        notifyChanged(false);
+        return;
+      }
+      if (window.__rnFsVideo !== v) { clearInterval(window.__rnVideoStateInterval); return; }
+      // The page's own framework re-renders on rotation and rewrites the
+      // class/style attributes it manages; put ours back, or the controls
+      // (which find the video by this class) stop working.
+      if (!v.classList.contains('__rn-playing')) v.classList.add('__rn-playing');
+      if (v.style.getPropertyValue('position') !== 'fixed') v.style.cssText = fsCss;
+      if (window.__rnHideAroundNode) window.__rnHideAroundNode(v);
+      var el = v;
       try {
         window.ReactNativeWebView.postMessage(JSON.stringify({
           type: 'VIDEO_STATE',
@@ -164,29 +196,13 @@ const TOGGLE_FULLSCREEN_JS = `(function(){
       if (!iframe) return;
       handled = true;
       window.removeEventListener('message', listener);
-      // Hide every element that isn't an ancestor of the iframe. Start
-      // with the iframe itself so its own direct siblings are hidden too.
-      // Use setProperty(..., 'important') so page CSS with !important
-      // cannot override our hide.
-      var node = iframe;
-      while (node && node.parentElement) {
-        var siblings = node.parentElement.children;
-        for (var s = 0; s < siblings.length; s++) {
-          var sib = siblings[s];
-          if (sib === node) continue;
-          if (sib.dataset && sib.dataset.rnFsHidden === '1') continue;
-          if (sib.dataset) {
-            sib.dataset.rnFsHidden = '1';
-            sib.dataset.rnFsOrigCssText = sib.style.cssText || '';
-          }
-          sib.style.setProperty('display', 'none', 'important');
-        }
-        node = node.parentElement;
-        if (node === document.documentElement) break;
-      }
+      // Hide every element that isn't an ancestor of the iframe.
+      window.__rnFsScrollY = window.scrollY || 0;
+      if (window.__rnHideAroundNode) window.__rnHideAroundNode(iframe);
       iframe.dataset.rnFullscreen = '1';
       iframe.dataset.rnOrigStyle = iframe.getAttribute('style') || '';
       iframe.style.cssText = 'position:fixed!important;top:0!important;left:0!important;width:100%!important;height:100%!important;z-index:2147483647!important;border:none!important;background:black!important;';
+      if (window.__rnClearAncestorContainment) window.__rnClearAncestorContainment(iframe);
       rnLog('[FULLSCREEN] iframe[' + id + '] fullscreened');
       notifyChanged(true);
     };
@@ -405,6 +421,9 @@ function BrowserScreen() {
   // Video preview modal state
   const [previewVideo, setPreviewVideo] = useState<DetectedVideo | null>(null);
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
+  // Read from load callbacks, which are memoized without this state.
+  const isVideoPlayingRef = useRef(false);
+  isVideoPlayingRef.current = isVideoPlaying;
   // Landscape for the in-page fullscreen video. app.json pins the app to
   // portrait; ScreenOrientation overrides that at runtime, so every exit path
   // below must unlock or the browser stays stuck sideways.
@@ -1124,6 +1143,9 @@ function BrowserScreen() {
   const handleLoadEnd = useCallback(
     (tabId: string) => (event: { nativeEvent: { url: string } }) => {
       updateLoadState(tabId, { loading: false, progress: 1 });
+      if (tabId === activeTabIdRef.current && isVideoPlayingRef.current) {
+        webViewRefs.current[tabId]?.injectJavaScript(FULLSCREEN_GONE_CHECK_JS);
+      }
       // The native onPageStarted injection can land in the outgoing document
       // (or be dropped) on cross-page navigation, leaving the new page without
       // the detector until a refresh. Re-inject once the page has committed;

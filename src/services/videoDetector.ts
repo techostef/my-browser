@@ -129,6 +129,9 @@ export const VIDEO_DETECTOR_JS = `
     // Hide every element that isn't on the target's ancestor chain. Used
     // both for the video element (in the leaf frame) and for the iframe
     // element that a descendant responded through (in intermediate frames).
+    // Only the display property is saved and restored: virtualized pages
+    // (x.com timeline) keep writing inline styles such as transform while
+    // fullscreen, and restoring a whole cssText snapshot would undo them.
     function hideAroundNode(target) {
       var node = target;
       while (node && node.parentElement) {
@@ -136,17 +139,102 @@ export const VIDEO_DETECTOR_JS = `
         for (var s = 0; s < siblings.length; s++) {
           var sib = siblings[s];
           if (sib === node) continue;
-          if (sib.dataset && sib.dataset.rnFsHidden === '1') continue;
-          if (sib.dataset) {
-            sib.dataset.rnFsHidden = '1';
-            sib.dataset.rnFsOrigCssText = sib.style.cssText || '';
-          }
+          if (!sib.dataset || sib.dataset.rnFsHidden === '1') continue;
+          sib.dataset.rnFsHidden = '1';
+          sib.dataset.rnFsOrigDisplay = sib.style.getPropertyValue('display');
+          sib.dataset.rnFsOrigDisplayPrio = sib.style.getPropertyPriority('display');
           sib.style.setProperty('display', 'none', 'important');
         }
         node = node.parentElement;
         if (node === document.documentElement) break;
       }
     }
+    // position:fixed is relative to (or clipped by) the nearest ancestor
+    // with one of these set, not the viewport; neutralise them so a fixed
+    // element covers the screen. Saves each overridden inline value for
+    // restoreFsHidden. Maps property -> neutral value.
+    var CONTAINING_BLOCK_PROPS = {
+      'transform': 'none', 'translate': 'none', 'rotate': 'none', 'scale': 'none',
+      // preserve-3d alone makes an ancestor the fixed containing block
+      // (xhamster's #video_box), clipping the video to the inline player.
+      'transform-style': 'flat',
+      'filter': 'none', 'perspective': 'none', 'contain': 'none',
+      'will-change': 'auto', 'backdrop-filter': 'none', '-webkit-backdrop-filter': 'none',
+      'clip-path': 'none', 'mask-image': 'none', '-webkit-mask-image': 'none',
+      'container-type': 'normal', 'content-visibility': 'visible'
+    };
+    function clearAncestorContainment(target) {
+      var node = target.parentElement;
+      while (node && node.dataset) {
+        var cs = window.getComputedStyle(node);
+        var saved = node.dataset.rnFsAnc ? JSON.parse(node.dataset.rnFsAnc) : {};
+        var changed = false;
+        for (var prop in CONTAINING_BLOCK_PROPS) {
+          var val = cs.getPropertyValue(prop);
+          if (!val || val === 'none' || val === 'auto' || val === 'normal' || val === 'visible' || val === 'flat') continue;
+          if (!(prop in saved)) {
+            saved[prop] = [node.style.getPropertyValue(prop), node.style.getPropertyPriority(prop)];
+          }
+          node.style.setProperty(prop, CONTAINING_BLOCK_PROPS[prop], 'important');
+          changed = true;
+        }
+        if (changed) node.dataset.rnFsAnc = JSON.stringify(saved);
+        node = node.parentElement;
+      }
+      // Safety net for a cause not listed above: if the target still isn't
+      // what sits at the middle of the screen, an ancestor is clipping it,
+      // so open every clipping ancestor's overflow.
+      try {
+        var hit = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+        if (hit && hit !== target && !target.contains(hit)) {
+          for (var anc = target.parentElement; anc && anc.dataset; anc = anc.parentElement) {
+            if (anc === document.body || anc === document.documentElement) break;
+            var ov = window.getComputedStyle(anc);
+            if (ov.overflowX === 'visible' && ov.overflowY === 'visible') continue;
+            var savedOv = anc.dataset.rnFsAnc ? JSON.parse(anc.dataset.rnFsAnc) : {};
+            if (!('overflow' in savedOv)) {
+              savedOv['overflow'] = [anc.style.getPropertyValue('overflow'), anc.style.getPropertyPriority('overflow')];
+            }
+            anc.style.setProperty('overflow', 'visible', 'important');
+            anc.dataset.rnFsAnc = JSON.stringify(savedOv);
+          }
+        }
+      } catch(_) {}
+    }
+    // Undo hideAroundNode and clearAncestorContainment, then put the page
+    // back where it was scrolled (hiding everything collapses its height).
+    function restoreFsHidden() {
+      var hidden = document.querySelectorAll('[data-rn-fs-hidden="1"]');
+      for (var h = 0; h < hidden.length; h++) {
+        var el = hidden[h];
+        var display = el.dataset.rnFsOrigDisplay || '';
+        if (display) el.style.setProperty('display', display, el.dataset.rnFsOrigDisplayPrio || '');
+        else el.style.removeProperty('display');
+        delete el.dataset.rnFsHidden;
+        delete el.dataset.rnFsOrigDisplay;
+        delete el.dataset.rnFsOrigDisplayPrio;
+      }
+      var ancs = document.querySelectorAll('[data-rn-fs-anc]');
+      for (var a = 0; a < ancs.length; a++) {
+        var anc = ancs[a];
+        try {
+          var saved = JSON.parse(anc.dataset.rnFsAnc);
+          for (var prop in saved) {
+            if (saved[prop][0]) anc.style.setProperty(prop, saved[prop][0], saved[prop][1] || '');
+            else anc.style.removeProperty(prop);
+          }
+        } catch(_) {}
+        delete anc.dataset.rnFsAnc;
+      }
+      if (typeof window.__rnFsScrollY === 'number') {
+        var y = window.__rnFsScrollY;
+        window.__rnFsScrollY = null;
+        try { window.scrollTo(0, y); } catch(_) {}
+      }
+    }
+    window.__rnHideAroundNode = hideAroundNode;
+    window.__rnClearAncestorContainment = clearAncestorContainment;
+    window.__rnRestoreFsHidden = restoreFsHidden;
     // Picks the video to fullscreen: the first playing one, or — when
     // allowPaused — the largest visible video that has loaded metadata.
     window.__rnPickVideo = function(allowPaused) {
@@ -169,14 +257,7 @@ export const VIDEO_DETECTOR_JS = `
       var fsIframe = document.querySelector('iframe[data-rn-fullscreen="1"]');
       if (fsIframe) {
         try { fsIframe.contentWindow.postMessage({ type: '__RN_FS_EXIT' }, '*'); } catch(_) {}
-        // Restore the original style attribute wholesale, since we may have
-        // written display:none with !important.
-        var hidden = document.querySelectorAll('[data-rn-fs-hidden="1"]');
-        for (var h = 0; h < hidden.length; h++) {
-          hidden[h].style.cssText = hidden[h].dataset.rnFsOrigCssText || '';
-          delete hidden[h].dataset.rnFsHidden;
-          delete hidden[h].dataset.rnFsOrigCssText;
-        }
+        restoreFsHidden();
         fsIframe.setAttribute('style', fsIframe.dataset.rnOrigStyle || '');
         delete fsIframe.dataset.rnFullscreen;
         delete fsIframe.dataset.rnOrigStyle;
@@ -203,6 +284,7 @@ export const VIDEO_DETECTOR_JS = `
           v.style.cssText = 'position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;background:black!important;object-fit:contain!important;margin:0!important;padding:0!important;';
           v.classList.add('__rn-iframe-playing');
           hideAroundNode(v);
+          clearAncestorContainment(v);
           startStateInterval();
           try {
             if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
@@ -247,14 +329,8 @@ export const VIDEO_DETECTOR_JS = `
           fv.classList.remove('__rn-iframe-playing');
           delete fv.dataset.rnIframeFsOrig;
         }
-        // Un-hide everything this frame hid (restore full cssText since
-        // we wrote display:none with !important).
-        var hidden = document.querySelectorAll('[data-rn-fs-hidden="1"]');
-        for (var hh = 0; hh < hidden.length; hh++) {
-          hidden[hh].style.cssText = hidden[hh].dataset.rnFsOrigCssText || '';
-          delete hidden[hh].dataset.rnFsHidden;
-          delete hidden[hh].dataset.rnFsOrigCssText;
-        }
+        // Un-hide everything this frame hid.
+        restoreFsHidden();
         stopStateInterval();
         forwardToChildren({ type: '__RN_FS_EXIT' });
       } else if (
@@ -314,37 +390,23 @@ export const VIDEO_DETECTOR_JS = `
   }
 
   // pause=true pauses the video; otherwise playback continues inline.
+  // The video was styled in place (never moved), so only its attributes
+  // and the elements hidden around it need restoring.
   window.__removeVideoPlayingStyles = function(pause) {
+    window.__rnFsVideo = null;
     try {
       var vids = document.querySelectorAll('.__rn-playing');
       for (var i = 0; i < vids.length; i++) {
         var v = vids[i];
-        var parent = window.__rnPlayingParent;
-        var sibling = window.__rnPlayingNextSibling;
-        var wasPlaying = !v.paused;
         if (pause === true) { try { v.pause(); } catch(_) {} }
-        var backdrop = document.getElementById('__rn-playing-backdrop');
-        if (backdrop) backdrop.parentNode.removeChild(backdrop);
-        if (parent) {
-          if (sibling && sibling.parentNode === parent) {
-            parent.insertBefore(v, sibling);
-          } else {
-            parent.appendChild(v);
-          }
-          window.__rnPlayingParent = null;
-          window.__rnPlayingNextSibling = null;
-        }
         if (v.dataset.rnOrigHadControls === '1') v.setAttribute('controls', '');
         v.setAttribute('style', v.dataset.rnOrigStyle || '');
         v.classList.remove('__rn-playing');
         delete v.dataset.rnOrigStyle;
         delete v.dataset.rnOrigHadControls;
-        // Moving the element in the DOM can pause it on some engines.
-        if (pause !== true && wasPlaying && v.paused) {
-          try { var p = v.play(); if (p && p.catch) p.catch(function(){}); } catch(_) {}
-        }
       }
     } catch(e) {}
+    try { window.__rnRestoreFsHidden && window.__rnRestoreFsHidden(); } catch(e) {}
   };
 
   function classifyUrl(url) {
