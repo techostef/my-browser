@@ -1,6 +1,7 @@
 import React, { useMemo, useRef } from "react";
 import { StyleSheet } from "react-native";
 import { WebView, WebViewNavigation } from "react-native-webview";
+import { ADS_ENABLED } from "../config/ads";
 import {
   ShouldStartLoadRequest,
   WebViewErrorEvent,
@@ -67,6 +68,9 @@ const Browser = ({
       mediaPlaybackRequiresUserAction={false}
       allowsInlineMediaPlayback
       allowsFullscreenVideo
+      // chrome://inspect for debug-signed test builds only (same flag that
+      // turns ads off); Play builds stay non-debuggable.
+      webviewDebuggingEnabled={!ADS_ENABLED}
       mixedContentMode="compatibility"
       cacheEnabled
       userAgent="Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
