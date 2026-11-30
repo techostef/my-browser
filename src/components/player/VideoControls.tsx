@@ -19,6 +19,7 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-g
 import { useTranslation } from "../../i18n";
 import type { DetectedVideo, HlsVariant } from "../../types";
 import { findVideoByPoster } from "../../utils/resolvePlayingVideo";
+import { usableVariants } from "../../utils/hlsVariants";
 import { isPlayingVideo, isPlayingVideoM4S } from "../VideoDetectedBanner";
 import { SEEK_SECS, type VideoController } from "./types";
 
@@ -701,7 +702,7 @@ export default function VideoControls({
 
                         {hasVariants ? (
                           <View style={styles.variantList}>
-                            {(item.hlsInfo?.variants ?? []).map((variant, vi) => (
+                            {usableVariants(item.hlsInfo?.variants ?? []).map((variant, vi) => (
                               <View key={vi} style={styles.variantRow}>
                                 <View style={styles.variantInfo}>
                                   <Text style={styles.variantResolution}>

@@ -14,6 +14,7 @@ import { useTranslation } from "../i18n";
 import type { VideoBannerPosition } from "../store/settingsStore";
 import { DetectedVideo, HlsVariant } from "../types";
 import { findVideoByPoster } from "../utils/resolvePlayingVideo";
+import { usableVariants } from "../utils/hlsVariants";
 
 const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -282,7 +283,7 @@ export default function VideoDetectedBanner({
 
                       {hasVariants ? (
                         <View style={styles.variantList}>
-                          {item.hlsInfo!.variants.map((variant, vi) => (
+                          {usableVariants(item.hlsInfo!.variants).map((variant, vi) => (
                             <View key={vi} style={styles.variantRow}>
                               <View style={styles.variantInfo}>
                                 <Text style={styles.variantResolution}>

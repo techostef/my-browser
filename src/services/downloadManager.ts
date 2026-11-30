@@ -4,6 +4,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as MediaLibrary from 'expo-media-library';
 import { DownloadTask, HlsMasterInfo, HlsVariant } from '../types';
 import { getHttpProxyUrl } from './networkProxy';
+import { isAudioOnlyVariant, isTsSafeVideoCodec, needsMatroskaParts, pickBestVariant } from '../utils/hlsVariants';
 
 const MEDIA_EXTS = new Set(['mp4', 'mov', 'mkv', 'webm', 'avi', 'm4v', '3gp', 'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac']);
 
@@ -190,6 +191,8 @@ function releaseProbeSlot(): void {
 
 // Max time to wait for ffprobe's result to cross the React Native bridge.
 const PROBE_TIMEOUT_MS = 15000;
+// Probing a remote HLS stream downloads its first segment.
+const REMOTE_PROBE_TIMEOUT_MS = 20000;
 
 // ffprobe reports duration as a "seconds.microseconds" string, or omits it / reports
 // "N/A" for files whose container has no usable duration. Accepts number too: the
@@ -233,6 +236,36 @@ async function probeMediaWithFFprobe(filePath: string): Promise<number | undefin
     console.warn('Duration probe failed for', filePath, err);
   }
   return undefined;
+}
+
+// true / false when ffprobe could read the streams, undefined when it could not.
+async function probeHasVideoStream(filePath: string): Promise<boolean | undefined> {
+  try {
+    const session = await FFprobeKit.getMediaInformation(toFsPath(filePath), PROBE_TIMEOUT_MS);
+    const info = session.getMediaInformation();
+    if (!info) { return undefined; }
+    return info.getStreams().some(stream => stream.getType() === 'video');
+  } catch (err) {
+    console.warn('Stream probe failed for', filePath, err);
+    return undefined;
+  }
+}
+
+// Video codec name (ffprobe naming: h264, hevc, av1, vp9...) of a remote
+// stream, or undefined when it has no video or the probe failed.
+async function probeRemoteVideoCodec(inputArgs: string[]): Promise<string | undefined> {
+  try {
+    const session = await FFprobeKit.getMediaInformationFromCommandArguments(
+      ['-v', 'error', '-hide_banner', '-print_format', 'json', '-show_format', '-show_streams', ...inputArgs],
+      REMOTE_PROBE_TIMEOUT_MS,
+    );
+    const info = session.getMediaInformation();
+    const video = info?.getStreams().find(stream => stream.getType() === 'video');
+    return video?.getCodec() || undefined;
+  } catch (err) {
+    console.warn('Remote codec probe failed', err);
+    return undefined;
+  }
 }
 
 function isMediaFile(filePath: string): boolean {
@@ -1408,11 +1441,9 @@ class DownloadManager {
     const carriedBytes = resumable.bytes;
     const seekArgs = resumable.offsetMs > 0 ? ['-ss', (resumable.offsetMs / 1000).toFixed(3)] : [];
 
-    // MPEG-TS parts stay readable even when FFmpeg is stopped mid-write, which
-    // is what makes a paused download resumable.
-    const partPath = `${partsDir}${id}_${Date.now()}.ts`;
-    const partFsPath = toFsPath(partPath);
-    const outputArgs = ['-c', 'copy', '-f', 'mpegts', '-y', partFsPath];
+    const variant = hslInfo && hslInfo.variants.length > 0
+      ? selectedVariant ?? pickBestVariant(hslInfo.variants)
+      : undefined;
 
     this.onProgress?.(id, carriedBytes, 0);
 
@@ -1437,9 +1468,35 @@ class DownloadManager {
     const proxyArgs = httpProxy ? ['-http_proxy', httpProxy] : [];
     const protocolWhitelist = 'file,http,https,tcp,tls,crypto,httpproxy';
 
+    // MPEG-TS parts stay readable even when FFmpeg is stopped mid-write, which
+    // is what makes a paused download resumable. MPEG-TS cannot carry AV1/VP9
+    // video though: FFmpeg writes it as a data stream that the merge into .mp4
+    // drops, leaving an audio-only file. Those codecs go into Matroska parts.
+    // Playlists often omit CODECS (xhamster's AV1 ones do), so when the
+    // playlist doesn't say, the stream itself is probed. A resumed download
+    // keeps the format of the parts it already has.
+    let useMatroska: boolean;
+    if (priorParts.length > 0) {
+      useMatroska = priorParts[0].endsWith('.mkv');
+    } else if (variant?.codecs) {
+      useMatroska = needsMatroskaParts(variant);
+    } else {
+      const probeUrl = variant ? this.resolveHlsUri(url, variant.uri) : url;
+      const codec = await probeRemoteVideoCodec([
+        '-headers', headersValue,
+        '-protocol_whitelist', protocolWhitelist,
+        ...proxyArgs,
+        '-i', probeUrl,
+      ]);
+      useMatroska = !!codec && !isTsSafeVideoCodec(codec);
+    }
+    const partPath = `${partsDir}${id}_${Date.now()}.${useMatroska ? 'mkv' : 'ts'}`;
+    const partFsPath = toFsPath(partPath);
+    const outputArgs = ['-c', 'copy', '-f', useMatroska ? 'matroska' : 'mpegts', '-y', partFsPath];
+
     let args: string[];
-    if (hslInfo && hslInfo.variants.length > 0) {
-      const best = selectedVariant ?? hslInfo.variants.reduce((a, b) => b.bandwidth > a.bandwidth ? b : a);
+    if (hslInfo && variant) {
+      const best = variant;
       const videoUrl = this.resolveHlsUri(url, best.uri);
 
       const audioTrack = best.audio
@@ -1560,6 +1617,12 @@ class DownloadManager {
       active.hlsMerging = true;
       await this.mergeHlsParts(allParts, outputPath, partsDir, id);
       await this.deleteHlsFiles(allParts);
+      // A variant that should have video but produced none is a failed
+      // download, not a silent audio-only file.
+      if (variant && !isAudioOnlyVariant(variant)
+          && (await probeHasVideoStream(outputPath)) === false) {
+        throw new Error(`Downloaded file has no video stream (codecs: ${variant.codecs || 'unknown'})`);
+      }
       if (this.activeTasks.get(id)?.hlsRunId !== runId) {
         // Cancelled during the merge.
         await this.deleteHlsFiles([outputPath]);
